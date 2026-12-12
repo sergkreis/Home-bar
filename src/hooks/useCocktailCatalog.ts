@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { cocktails as staticCocktails } from "../data/cocktails";
 import { Cocktail } from "../data/types";
@@ -9,6 +9,7 @@ import {
 
 type UseCocktailCatalogResult = {
   catalogCocktails: Cocktail[];
+  adminCatalogCocktails: Cocktail[];
   catalogError: string | null;
   catalogSource: CocktailCatalogSource;
   hasLoadedCatalog: boolean;
@@ -16,55 +17,77 @@ type UseCocktailCatalogResult = {
   reloadCatalog: () => Promise<void>;
 };
 
+export function splitCatalog(rows: Cocktail[], source: CocktailCatalogSource, isAdmin: boolean) {
+  // Only bundled recipes may omit the publication flag.
+  return {
+    catalogCocktails: source === "remote" ? rows.filter(row => row.isPublished === true) : rows,
+    adminCatalogCocktails: isAdmin ? rows : [],
+  };
+}
+
 export function useCocktailCatalog(
   userId?: string,
   isAuthReady = true,
+  isAdmin = false,
 ): UseCocktailCatalogResult {
-  const [catalogCocktails, setCatalogCocktails] = useState<Cocktail[]>(staticCocktails);
-  const [catalogSource, setCatalogSource] = useState<CocktailCatalogSource>("static");
-  const [hasLoadedCatalog, setHasLoadedCatalog] = useState(false);
-  const [isLoadingCatalog, setIsLoadingCatalog] = useState(false);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
+  // Distinct even for A → guest → A. Old editor callbacks retain their old scope.
+  const scope = useMemo(() => ({ active: false, request: 0 }), [userId, isAuthReady]);
+  const [snapshot, setSnapshot] = useState<{
+    scope: typeof scope;
+    cocktails: Cocktail[];
+    source: CocktailCatalogSource;
+    error: string | null;
+  } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const current = snapshot?.scope === scope ? snapshot : null;
 
   const reloadCatalog = useCallback(async () => {
-    setIsLoadingCatalog(true);
-    setCatalogError(null);
-
+    if (!scope.active) return;
+    const request = ++scope.request;
+    const isCurrent = () => scope.active && request === scope.request;
+    setLoading(true);
     try {
-      const remoteCatalog = await loadRemoteCocktailCatalog();
-
-      if (remoteCatalog) {
-        setCatalogCocktails(remoteCatalog.cocktails);
-        setCatalogSource(remoteCatalog.source);
-      } else {
-        setCatalogCocktails(staticCocktails);
-        setCatalogSource("static");
-      }
-    } catch (error) {
-      console.warn("Failed to load remote cocktail catalog.", error);
-      setCatalogCocktails(staticCocktails);
-      setCatalogSource("static");
-      setCatalogError("Не удалось загрузить облачную базу коктейлей. Используем локальную копию.");
+      const remote = await loadRemoteCocktailCatalog();
+      if (!isCurrent()) return;
+      setSnapshot({
+        scope,
+        cocktails: remote?.cocktails ?? staticCocktails,
+        source: remote?.source ?? "static",
+        error: null,
+      });
+    } catch {
+      if (!isCurrent()) return;
+      setSnapshot({
+        scope, cocktails: staticCocktails, source: "static",
+        error: "Не удалось загрузить облачную базу коктейлей. Используем локальную копию.",
+      });
     } finally {
-      setHasLoadedCatalog(true);
-      setIsLoadingCatalog(false);
+      if (isCurrent()) setLoading(false);
     }
-  }, []);
+  }, [scope]);
 
   useEffect(() => {
-    if (!isAuthReady) {
-      return;
-    }
+    setSnapshot(null);
+    scope.active = isAuthReady;
+    void reloadCatalog();
+    return () => {
+      scope.active = false;
+      scope.request++;
+    };
+  }, [isAuthReady, scope, reloadCatalog]);
 
-    reloadCatalog();
-  }, [isAuthReady, reloadCatalog, userId]);
+  const catalogs = useMemo(() => splitCatalog(
+    current?.cocktails ?? staticCocktails,
+    current?.source ?? "static",
+    !!userId && isAuthReady && isAdmin,
+  ), [current, userId, isAuthReady, isAdmin]);
 
   return {
-    catalogCocktails,
-    catalogError,
-    catalogSource,
-    hasLoadedCatalog,
-    isLoadingCatalog,
+    ...catalogs,
+    catalogError: loading ? null : current?.error ?? null,
+    catalogSource: current?.source ?? "static",
+    hasLoadedCatalog: !!current,
+    isLoadingCatalog: isAuthReady && (loading || !current),
     reloadCatalog,
   };
 }

@@ -218,7 +218,12 @@ export async function deleteCurrentAccount(): Promise<AuthCommandResult> {
       await clearAccountCaches(session.user.id);
     }
   } catch {
-    return { error: "Аккаунт удалён на сервере, но данные на устройстве очистить не удалось. Очисти данные приложения в настройках Android." };
+    const advice = Platform.OS === "web"
+      ? "Очисти данные сайта в настройках браузера."
+      : Platform.OS === "ios"
+        ? "На iOS удали приложение вместе с данными, затем установи его снова."
+        : "Очисти данные приложения в настройках Android.";
+    return { error: `Аккаунт удалён на сервере, но данные на устройстве очистить не удалось. ${advice}` };
   }
 
   return { message: "Аккаунт и локальные данные аккаунта удалены." };

@@ -69,15 +69,8 @@ const quickModeDefs = [
   { id: "strong", title: "Покрепче", subtitle: "Короткие и более насыщенные рецепты", accent: "berry" as const, taste: "strong" as TasteTag, recipeMode: null },
 ];
 
-const ingredientById = new Map(ingredients.map((ingredient) => [ingredient.id, ingredient]));
-
-function isSimpleCocktail(cocktail: Pick<RankedCocktail, "recipeIngredients" | "steps">) {
-  const requiredIngredientCount = cocktail.recipeIngredients.filter(({ ingredientId }) => {
-    const ingredient = ingredientById.get(ingredientId);
-
-    return !ingredient?.isGarnish && !ingredient?.isOptionalDefault;
-  }).length;
-
+function isSimpleCocktail(cocktail: RankedCocktail) {
+  const requiredIngredientCount = cocktail.availableCount + cocktail.missingIngredients.length;
   return requiredIngredientCount <= 3 && cocktail.steps.length <= 3;
 }
 
@@ -155,18 +148,19 @@ function AppContent() {
     updatePassword,
   } = useAuth();
   const {
+    adminAccessError,
+    hasLoadedAdminAccess,
+    isAdmin,
+  } = useAdminAccess(authUser?.id, isAuthReady);
+  const {
     catalogCocktails,
+    adminCatalogCocktails,
     catalogError,
     catalogSource,
     hasLoadedCatalog,
     isLoadingCatalog,
     reloadCatalog,
-  } = useCocktailCatalog(authUser?.id, isAuthReady);
-  const {
-    adminAccessError,
-    hasLoadedAdminAccess,
-    isAdmin,
-  } = useAdminAccess(authUser?.id, isAuthReady);
+  } = useCocktailCatalog(authUser?.id, isAuthReady, hasLoadedAdminAccess && isAdmin);
   const {
     hasLoadedSavedBar,
     hasSavedBar,
@@ -203,6 +197,7 @@ function AppContent() {
     hasLoadedAgeGate,
   } = useAgeGate();
 
+  const [recipeSearch, setRecipeSearch] = useState("");
   const [activeTaste, setActiveTaste] = useState<TasteTag | null>(null);
   const [activeRecipeMode, setActiveRecipeMode] = useState<RecipeMode>(null);
   const [activeTab, setActiveTab] = useState<AppTab>(() => readCurrentAppRoute().tab);
@@ -246,7 +241,8 @@ function AppContent() {
       setActiveTab(route.tab);
       setSelectedCocktailId(route.cocktailId);
 
-      if (route.tab !== "recipes") {
+      if (route.tab !== "recipes" && !route.cocktailId) {
+        setRecipeSearch("");
         setActiveTaste(null);
         setActiveRecipeMode(null);
       }
@@ -286,11 +282,12 @@ function AppContent() {
     () =>
       quickModeDefs.map((mode) => ({
         ...mode,
-        matches: rankCocktails(catalogCocktails, selectedIngredients, mode.taste, ingredients)
-          .filter((cocktail) => (mode.recipeMode === "easy" ? isSimpleCocktail(cocktail) : true))
-          .slice(0, 4),
+        matchCount: allRankedCocktails.filter((cocktail) =>
+          (!mode.taste || cocktail.taste.includes(mode.taste)) &&
+          (mode.recipeMode !== "easy" || isSimpleCocktail(cocktail)),
+        ).length,
       })),
-    [catalogCocktails, selectedIngredients],
+    [allRankedCocktails],
   );
 
   const perfectMatches = visibleRankedCocktails.filter((c) => c.missingIngredients.length === 0);
@@ -339,6 +336,7 @@ function AppContent() {
 
   const changeTab = (tab: AppTab, mode: "push" | "replace" = "push") => {
     if (tab !== "recipes") {
+      setRecipeSearch("");
       setActiveTaste(null);
       setActiveRecipeMode(null);
     }
@@ -417,6 +415,7 @@ function AppContent() {
   };
 
   const applyQuickMode = (taste: TasteTag | null, recipeMode: RecipeMode) => {
+    setRecipeSearch("");
     setActiveTaste(taste);
     setActiveRecipeMode(recipeMode);
     changeTab("recipes");
@@ -592,7 +591,9 @@ function AppContent() {
 
           {activeTab === "recipes" ? (
             <RecipesTab
-              rankedCocktails={rankedCocktails}
+              searchQuery={recipeSearch}
+              setSearchQuery={setRecipeSearch}
+              rankedCocktails={visibleRankedCocktails}
               activeRecipeMode={activeRecipeMode}
               tasteFilters={tasteFilters}
               activeTaste={activeTaste}
@@ -620,7 +621,7 @@ function AppContent() {
           {activeTab === "admin" ? (
             <AdminCocktailsTab
               adminAccessError={adminAccessError}
-              catalogCocktails={catalogCocktails}
+              catalogCocktails={adminCatalogCocktails}
               catalogError={catalogError}
               catalogSource={catalogSource}
               ingredients={ingredients}
