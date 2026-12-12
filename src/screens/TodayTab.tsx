@@ -21,7 +21,7 @@ export type QuickMode = {
   accent: "amber" | "teal" | "berry";
   taste: TasteTag | null;
   recipeMode: "easy" | null;
-  matches: RankedCocktail[];
+  matchCount: number;
 };
 
 type TodayTabProps = {
@@ -161,7 +161,7 @@ export function TodayTab({
 
             return (
               <Pressable
-                accessibilityLabel={`${mode.title}: ${mode.matches.length} коктейлей`}
+                accessibilityLabel={`${mode.title}: ${mode.matchCount} коктейлей`}
                 accessibilityRole="button"
                 key={mode.id}
                 onPress={() => onApplyQuickMode(mode.taste, mode.recipeMode)}
@@ -179,7 +179,7 @@ export function TodayTab({
                   <Text style={styles.actionSubtitle}>{mode.subtitle}</Text>
                 </View>
                 <View style={styles.actionMeta}>
-                  <Text style={[styles.actionCount, { color: visual.iconColor }]}>{mode.matches.length}</Text>
+                  <Text style={[styles.actionCount, { color: visual.iconColor }]}>{mode.matchCount}</Text>
                   <ArrowRight color={visual.iconColor} size={19} strokeWidth={2.4} />
                 </View>
               </Pressable>

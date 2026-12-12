@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -164,6 +165,21 @@ describe("authService", () => {
     await expect(deleteCurrentAccount()).resolves.toEqual({
       error: "Аккаунт удалён на сервере, но данные на устройстве очистить не удалось. Очисти данные приложения в настройках Android.",
     });
+  });
+
+  it.each(["web", "ios"] as const)("gives %s cleanup advice after deletion", async (os) => {
+    const original = Platform.OS;
+    try {
+      Object.assign(Platform, { OS: os });
+      mocks.rpc.mockResolvedValue({ error: null });
+      mocks.signOut.mockResolvedValue({ error: null });
+      mocks.clearAccountCaches.mockRejectedValueOnce(new Error("disk"));
+      const { error } = await deleteCurrentAccount();
+      expect(error).toContain(os === "web" ? "данные сайта" : "iOS");
+      expect(error).not.toContain("Android");
+    } finally {
+      Object.assign(Platform, { OS: original });
+    }
   });
 
   it("clears persisted data only after a successful sign-out", async () => {

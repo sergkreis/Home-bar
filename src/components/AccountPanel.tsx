@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { SaveUserProfileInput, UserProfile } from "../services/userProfileService";
 import { colors, pressed, radii, spacing } from "../theme";
+import { signOutDecision } from "../utils/signOutGuard";
 import { PrivacyLink } from "./PrivacyLink";
 
 type SyncStatus = "local" | "remote" | "syncing" | "error";
@@ -133,6 +134,24 @@ export function AccountPanel({
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [birthDate, setBirthDate] = useState(profile.birthDate);
   const [isDeleteRequested, setIsDeleteRequested] = useState(false);
+  const [confirmExitFor, setConfirmExitFor] = useState<string | null>(null);
+  const busy = isAuthLoading || profileSyncStatus === "saving";
+  const canLeave = barSyncStatus === "remote" && favoritesSyncStatus === "remote";
+  useEffect(() => {
+    if (canLeave || confirmExitFor !== authUserEmail) setConfirmExitFor(null);
+  }, [authUserEmail, canLeave, confirmExitFor]);
+
+  const requestSignOut = (confirmed = false) => {
+    const decision = signOutDecision(barSyncStatus, favoritesSyncStatus, busy, confirmed);
+    if (decision === "wait") return;
+    setIsDeleteRequested(false);
+    if (decision === "confirm") {
+      setConfirmExitFor(authUserEmail ?? null);
+      return;
+    }
+    setConfirmExitFor(null);
+    void onSignOut();
+  };
   const birthDateError = getBirthDateValidationError(birthDate);
   const canSaveProfile =
     Boolean(authUserEmail) &&
@@ -288,7 +307,9 @@ export function AccountPanel({
 
         <Pressable
           accessibilityRole="button"
-          onPress={onSignOut}
+          disabled={busy}
+          accessibilityState={{ disabled: busy }}
+          onPress={() => requestSignOut()}
           style={({ pressed: isPressed }) => [
             styles.secondaryButton,
             isPressed && { opacity: pressed.opacity },
@@ -297,6 +318,22 @@ export function AccountPanel({
           <Text style={styles.secondaryButtonText}>{isAuthLoading ? "Выходим" : "Выйти"}</Text>
         </Pressable>
       </View>
+
+      {confirmExitFor && confirmExitFor === authUserEmail && !canLeave ? (
+        <View style={styles.dangerZone}>
+          <Text accessibilityLiveRegion="polite" style={styles.dangerText}>
+            Синхронизация не завершена. Если выйти сейчас, последние изменения бара или избранного могут потеряться.
+          </Text>
+          <View style={styles.dangerActions}>
+            <Pressable accessibilityRole="button" style={styles.secondaryButton} onPress={() => setConfirmExitFor(null)}>
+              <Text style={styles.secondaryButtonText}>Остаться</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" style={styles.dangerButton} disabled={busy} onPress={() => requestSignOut(true)}>
+              <Text style={styles.dangerButtonText}>Всё равно выйти</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
 
       <View style={styles.dangerZone}>
         <Text style={styles.dangerTitle}>Удаление аккаунта</Text>
@@ -341,7 +378,7 @@ export function AccountPanel({
         ) : (
           <Pressable
             accessibilityRole="button"
-            onPress={() => setIsDeleteRequested(true)}
+            onPress={() => { setConfirmExitFor(null); setIsDeleteRequested(true); }}
             style={({ pressed: isPressed }) => [
               styles.dangerOutlineButton,
               isPressed && { opacity: pressed.opacity },
