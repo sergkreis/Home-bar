@@ -157,7 +157,7 @@ create table if not exists public.cocktail_records (
   reference_urls text[] not null default '{}',
   is_published boolean not null default true,
   updated_at timestamptz not null default now(),
-  updated_by uuid references auth.users(id),
+  updated_by uuid references auth.users(id) on delete set null,
   constraint cocktail_records_name_length check (char_length(name) between 1 and 120),
   constraint cocktail_records_base_spirit_length check (char_length(base_spirit) between 1 and 80),
   constraint cocktail_records_glass_name_length check (char_length(glass_name) between 1 and 80),

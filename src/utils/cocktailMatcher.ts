@@ -6,6 +6,30 @@ export type RankedCocktail = Cocktail & {
   matchRatio: number;
 };
 
+// These ingredients are usually garnishes, but part of the drink in these recipes.
+const essentialByRecipe = new Map<string, string>([
+  ["mint-julep", "mint"],
+  ["mojito", "mint"],
+  ["caipirinha", "lime"],
+  ["pornstar-martini", "lime"],
+  ["pina-colada", "pineapple"],
+  ["irish-coffee", "whipped-cream"],
+]);
+
+export function getRequiredIngredientIds(
+  cocktail: Pick<Cocktail, "id" | "recipeIngredients">,
+  ingredientById: ReadonlyMap<string, Ingredient>,
+): string[] {
+  const essential = essentialByRecipe.get(cocktail.id);
+  const required = cocktail.recipeIngredients.filter(({ ingredientId, amount }) => {
+    if (/^(для украшения|garnish)$/i.test(amount.trim())) return false;
+    const ingredient = ingredientById.get(ingredientId);
+    return ingredientId === essential || (!ingredient?.isGarnish && !ingredient?.isOptionalDefault);
+  });
+  const rows = required.length ? required : cocktail.recipeIngredients;
+  return rows.map(({ ingredientId }) => ingredientId);
+}
+
 export function rankCocktails(
   cocktailList: Cocktail[],
   selectedIngredients: string[],
@@ -15,17 +39,10 @@ export function rankCocktails(
   const owned = new Set(selectedIngredients);
   const ingredientById = new Map(ingredientCatalog.map((ingredient) => [ingredient.id, ingredient]));
 
-  const isBlockingIngredient = (ingredientId: string) => {
-    const ingredient = ingredientById.get(ingredientId);
-
-    return !ingredient?.isGarnish && !ingredient?.isOptionalDefault;
-  };
-
   return cocktailList
     .filter((cocktail) => (activeTaste ? cocktail.taste.includes(activeTaste) : true))
     .map((cocktail) => {
-      const requiredIngredients = cocktail.ingredients.filter(isBlockingIngredient);
-      const matchingIngredientIds = requiredIngredients.length > 0 ? requiredIngredients : cocktail.ingredients;
+      const matchingIngredientIds = getRequiredIngredientIds(cocktail, ingredientById);
       const missingIngredients = matchingIngredientIds.filter((ingredient) => !owned.has(ingredient));
       const availableCount = matchingIngredientIds.length - missingIngredients.length;
 

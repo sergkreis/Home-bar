@@ -7,7 +7,7 @@ import { SectionPanel } from "../components/SectionPanel";
 import { Ingredient } from "../data/cocktails";
 import { colors, fonts, pressed, radii, spacing } from "../theme";
 import { getStrengthLabel } from "../utils/cocktailLabels";
-import { RankedCocktail } from "../utils/cocktailMatcher";
+import { getRequiredIngredientIds, RankedCocktail } from "../utils/cocktailMatcher";
 import { formatRecipeAmount, formatRecipeStep } from "../utils/recipeFormatting";
 
 type CocktailDetailScreenProps = {
@@ -40,6 +40,13 @@ export function CocktailDetailScreen({
     () => new Map(ingredients.map((ingredient) => [ingredient.id, ingredient])),
     [ingredients],
   );
+  const requiredIds = getRequiredIngredientIds(cocktail, ingredientById);
+  // The importer also emits a garnish step from the global ingredient flags.
+  // Suppress only that template after a generic mixing step, not custom instructions.
+  const steps = cocktail.steps.filter((step, index) => {
+    if (!cocktail.steps[index - 1]?.startsWith("Добавь ингредиенты в ")) return true;
+    return !requiredIds.some((id) => step === `Укрась: ${getIngredientName(ingredientById, id)}.`);
+  });
   const missingCount = cocktail.missingIngredients.length;
   const matchTotal = Math.max(
     cocktail.availableCount + cocktail.missingIngredients.length,
@@ -122,8 +129,7 @@ export function CocktailDetailScreen({
       <SectionPanel title="Ингредиенты">
         <View style={styles.recipeList}>
           {cocktail.recipeIngredients.map(({ ingredientId, amount }) => {
-            const ingredient = ingredientById.get(ingredientId);
-            const isOptional = Boolean(ingredient?.isGarnish || ingredient?.isOptionalDefault);
+            const isOptional = !requiredIds.includes(ingredientId);
             const isOwned = ownedSet.has(ingredientId);
             const isMissing = cocktail.missingIngredients.includes(ingredientId);
             const dotStyle = isOptional ? styles.dotOptional : isOwned ? styles.dotOwned : styles.dotMissing;
@@ -161,7 +167,7 @@ export function CocktailDetailScreen({
 
       <SectionPanel title="Как приготовить">
         <View style={styles.steps}>
-          {cocktail.steps.map((step, index) => (
+          {steps.map((step, index) => (
             <View key={`${cocktail.id}-${index}`} style={styles.stepRow}>
               <View style={styles.stepIndexWrap}>
                 <Text style={styles.stepIndexText}>{index + 1}</Text>

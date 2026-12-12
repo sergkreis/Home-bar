@@ -38,6 +38,16 @@ export function buildShoppingSuggestions(
       });
     });
 
+  // A pair also covers both singleton groups. Only count groups with missing items.
+  for (const suggestion of suggestionMap.values()) {
+    if (suggestion.ids.length !== 2) continue;
+    for (const id of suggestion.ids) {
+      const single = suggestionMap.get(id);
+      if (single) suggestion.unlockedCocktails.push(...single.unlockedCocktails);
+    }
+    suggestion.cocktailCount = suggestion.unlockedCocktails.length;
+  }
+
   return [...suggestionMap.values()]
     .sort((left, right) => {
       if (right.cocktailCount !== left.cocktailCount) {

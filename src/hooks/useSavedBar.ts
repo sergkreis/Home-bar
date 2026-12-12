@@ -1,18 +1,22 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, type Dispatch, type SetStateAction } from "react";
+import type { Ingredient } from "../data/cocktails";
+import { loadRemoteUserBar, saveRemoteUserBar, type RemoteUserBar } from "../services/userBarService";
+import { type IdStore, useIdSync } from "./useIdSync";
 
-import { Ingredient } from "../data/cocktails";
-import { loadRemoteUserBar, saveRemoteUserBar } from "../services/userBarService";
-import {
-  getScopedStorageKey,
-  resolveAuthoritativeRemoteIds,
-  uniqueKnownIds,
-} from "../utils/persistedIds";
-import { createLatestTaskQueue, LatestTaskQueue } from "../utils/latestTaskQueue";
+function snapshot(row: RemoteUserBar | null) {
+  return { ids: row?.ingredientIds ?? [], updatedAt: row?.updatedAt ?? null };
+}
 
-const SAVED_BAR_STORAGE_KEY = "domashniy-bar:selected-ingredients";
-const SAVE_DEBOUNCE_MS = 250;
-const REMOTE_SAVE_DEBOUNCE_MS = 800;
+const store: IdStore = {
+  key: "domashniy-bar:selected-ingredients",
+  load: async user => snapshot(await loadRemoteUserBar(user)),
+  save: async (user, ids, version) => {
+    const result = await saveRemoteUserBar(user, ids, version);
+    return result && { status: result.status, snapshot: snapshot(result.bar) };
+  },
+  failure: "Не удалось синхронизировать бар.",
+  conflict: "Бар обновился на другом устройстве. Показали свежую версию из аккаунта.",
+};
 
 type UseSavedBarResult = {
   hasLoadedSavedBar: boolean;
@@ -29,255 +33,15 @@ export function useSavedBar(
   userId?: string,
   isAuthReady = true,
 ): UseSavedBarResult {
-  const storageKey = useMemo(
-    () => getScopedStorageKey(SAVED_BAR_STORAGE_KEY, userId),
-    [userId],
-  );
-  const [selectedIngredients, setSelectedIngredients] = useState<string[]>([]);
-  const [hasLoadedSavedBar, setHasLoadedSavedBar] = useState(false);
-  const [hasSavedBar, setHasSavedBar] = useState(false);
-  const [hasMergedRemoteBar, setHasMergedRemoteBar] = useState(false);
-  const [isSyncingBar, setIsSyncingBar] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const knownIngredientIds = useMemo(
-    () => new Set(ingredients.map((ingredient) => ingredient.id)),
-    [ingredients],
-  );
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const activeUserIdRef = useRef(userId);
-  const loadedStorageKeyRef = useRef<string | null>(null);
-  const remoteSaveQueueRef = useRef<LatestTaskQueue<string[]> | null>(null);
-  const remoteUpdatedAtRef = useRef<string | null>(null);
-  const skipNextRemoteSaveRef = useRef(false);
-  activeUserIdRef.current = userId;
-
-  useEffect(() => {
-    if (!isAuthReady) {
-      return;
-    }
-
-    let isMounted = true;
-
-    async function loadSavedBar() {
-      remoteSaveQueueRef.current?.dispose();
-      remoteSaveQueueRef.current = null;
-      loadedStorageKeyRef.current = null;
-      setHasLoadedSavedBar(false);
-      setHasMergedRemoteBar(false);
-      setSyncError(null);
-      remoteUpdatedAtRef.current = null;
-      skipNextRemoteSaveRef.current = false;
-
-      try {
-        const storedIngredients = await AsyncStorage.getItem(storageKey);
-
-        if (!storedIngredients) {
-          if (isMounted) {
-            setSelectedIngredients([]);
-            setHasSavedBar(false);
-          }
-          return;
-        }
-
-        const parsedIngredients: unknown = JSON.parse(storedIngredients);
-
-        if (!Array.isArray(parsedIngredients)) {
-          return;
-        }
-
-        const savedIngredients = uniqueKnownIds(parsedIngredients, knownIngredientIds);
-
-        if (isMounted) {
-          setSelectedIngredients(savedIngredients);
-          setHasSavedBar(savedIngredients.length > 0);
-        }
-      } catch (error) {
-        console.warn("Failed to load saved home bar.", error);
-      } finally {
-        if (isMounted) {
-          loadedStorageKeyRef.current = storageKey;
-          setHasLoadedSavedBar(true);
-        }
-      }
-    }
-
-    loadSavedBar();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [isAuthReady, knownIngredientIds, storageKey]);
-
-  useEffect(() => {
-    if (!isAuthReady || !hasLoadedSavedBar) {
-      return;
-    }
-
-    if (saveTimer.current) {
-      clearTimeout(saveTimer.current);
-    }
-
-    saveTimer.current = setTimeout(() => {
-      AsyncStorage.setItem(storageKey, JSON.stringify(selectedIngredients)).catch(
-        (error) => {
-          console.warn("Failed to save home bar.", error);
-        },
-      );
-    }, SAVE_DEBOUNCE_MS);
-
-    return () => {
-      if (saveTimer.current) {
-        clearTimeout(saveTimer.current);
-      }
-    };
-  }, [hasLoadedSavedBar, isAuthReady, selectedIngredients, storageKey]);
-
-  useEffect(() => {
-    if (
-      !isAuthReady ||
-      !hasLoadedSavedBar ||
-      loadedStorageKeyRef.current !== storageKey ||
-      !userId ||
-      remoteSaveQueueRef.current
-    ) {
-      return;
-    }
-
-    let isMounted = true;
-    const currentUserId = userId;
-
-    async function mergeRemoteBar() {
-      setIsSyncingBar(true);
-      setSyncError(null);
-
-      try {
-        const remoteBar = await loadRemoteUserBar(currentUserId);
-
-        if (!isMounted) {
-          return;
-        }
-
-        const remoteIngredientIds = resolveAuthoritativeRemoteIds(
-          remoteBar?.ingredientIds,
-          knownIngredientIds,
-        );
-
-        remoteUpdatedAtRef.current = remoteBar?.updatedAt ?? null;
-        skipNextRemoteSaveRef.current = true;
-        setSelectedIngredients(remoteIngredientIds);
-        setHasSavedBar(remoteIngredientIds.length > 0);
-
-        let queue: LatestTaskQueue<string[]>;
-        queue = createLatestTaskQueue({
-          onBusyChange: (isBusy) => {
-            if (activeUserIdRef.current === currentUserId) {
-              setIsSyncingBar(isBusy);
-            }
-          },
-          onError: (error) => {
-            if (activeUserIdRef.current !== currentUserId) {
-              return;
-            }
-
-            console.warn("Failed to save remote home bar.", error);
-            setSyncError("Не удалось сохранить бар в аккаунте.");
-          },
-          worker: async (ingredientIds) => {
-            const result = await saveRemoteUserBar(
-              currentUserId,
-              ingredientIds,
-              remoteUpdatedAtRef.current,
-            );
-
-            if (!result || activeUserIdRef.current !== currentUserId) {
-              return;
-            }
-
-            if (result.status === "saved") {
-              remoteUpdatedAtRef.current = result.bar.updatedAt;
-              return;
-            }
-
-            queue.clear();
-            const nextIds = resolveAuthoritativeRemoteIds(
-              result.bar?.ingredientIds,
-              knownIngredientIds,
-            );
-            remoteUpdatedAtRef.current = result.bar?.updatedAt ?? null;
-            skipNextRemoteSaveRef.current = true;
-            setSelectedIngredients(nextIds);
-            setHasSavedBar(nextIds.length > 0);
-            setSyncError(
-              "Бар обновился на другом устройстве. Показали свежую версию из аккаунта.",
-            );
-          },
-        });
-        remoteSaveQueueRef.current = queue;
-
-        setHasMergedRemoteBar(true);
-      } catch (error) {
-        console.warn("Failed to sync saved home bar.", error);
-        if (isMounted) {
-          setSyncError("Не удалось синхронизировать бар.");
-        }
-      } finally {
-        if (isMounted) {
-          setIsSyncingBar(false);
-        }
-      }
-    }
-
-    mergeRemoteBar();
-
-    return () => {
-      isMounted = false;
-      remoteSaveQueueRef.current?.dispose();
-      remoteSaveQueueRef.current = null;
-    };
-  }, [
-    hasLoadedSavedBar,
-    isAuthReady,
-    knownIngredientIds,
-    storageKey,
-    userId,
-  ]);
-
-  useEffect(() => {
-    if (!isAuthReady || !hasLoadedSavedBar || !userId || !hasMergedRemoteBar) {
-      return;
-    }
-
-    if (skipNextRemoteSaveRef.current) {
-      skipNextRemoteSaveRef.current = false;
-      return;
-    }
-
-    const timeoutId = setTimeout(() => {
-      setSyncError(null);
-      remoteSaveQueueRef.current?.enqueue([...selectedIngredients]);
-    }, REMOTE_SAVE_DEBOUNCE_MS);
-
-    return () => {
-      clearTimeout(timeoutId);
-    };
-  }, [
-    hasLoadedSavedBar,
-    hasMergedRemoteBar,
-    isAuthReady,
-    knownIngredientIds,
-    selectedIngredients,
-    userId,
-  ]);
-
-  const syncStatus = syncError ? "error" : isSyncingBar ? "syncing" : userId ? "remote" : "local";
-
+  const known = useMemo(() => new Set(ingredients.map(item => item.id)), [ingredients]);
+  const sync = useIdSync(store, known, userId, isAuthReady);
   return {
-    hasLoadedSavedBar,
-    hasSavedBar,
-    isSyncingBar,
-    syncError,
-    syncStatus,
-    selectedIngredients,
-    setSelectedIngredients,
+    hasLoadedSavedBar: sync.loaded,
+    hasSavedBar: sync.hadSavedIds,
+    isSyncingBar: sync.status === "syncing",
+    syncError: sync.error,
+    syncStatus: sync.status,
+    selectedIngredients: sync.ids,
+    setSelectedIngredients: sync.edit,
   };
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { CocktailResults } from "../components/CocktailResults";
@@ -11,6 +11,8 @@ type TasteFilter = { id: TasteTag; label: string };
 type RecipeMode = "easy" | null;
 
 type RecipesTabProps = {
+  searchQuery: string;
+  setSearchQuery: (value: string) => void;
   rankedCocktails: RankedCocktail[];
   activeRecipeMode: RecipeMode;
   tasteFilters: TasteFilter[];
@@ -25,16 +27,6 @@ type RecipesTabProps = {
 
 function normalizeText(value: string) {
   return value.trim().toLocaleLowerCase("ru-RU");
-}
-
-function isSimpleCocktail(cocktail: RankedCocktail, ingredientById: Map<string, Ingredient>) {
-  const requiredIngredientCount = cocktail.recipeIngredients.filter(({ ingredientId }) => {
-    const ingredient = ingredientById.get(ingredientId);
-
-    return !ingredient?.isGarnish && !ingredient?.isOptionalDefault;
-  }).length;
-
-  return requiredIngredientCount <= 3 && cocktail.steps.length <= 3;
 }
 
 function getSearchText(cocktail: RankedCocktail, ingredientById: Map<string, Ingredient>) {
@@ -58,6 +50,8 @@ function getSearchText(cocktail: RankedCocktail, ingredientById: Map<string, Ing
 }
 
 export function RecipesTab({
+  searchQuery,
+  setSearchQuery,
   rankedCocktails,
   activeRecipeMode,
   tasteFilters,
@@ -69,7 +63,6 @@ export function RecipesTab({
   isFavorite,
   onToggleFavorite,
 }: RecipesTabProps) {
-  const [searchQuery, setSearchQuery] = useState("");
   const ingredientById = useMemo(
     () => new Map(ingredients.map((ingredient) => [ingredient.id, ingredient])),
     [ingredients],
@@ -77,19 +70,14 @@ export function RecipesTab({
 
   const filteredCocktails = useMemo(() => {
     const normalized = normalizeText(searchQuery);
-    const modeFilteredCocktails =
-      activeRecipeMode === "easy"
-        ? rankedCocktails.filter((cocktail) => isSimpleCocktail(cocktail, ingredientById))
-        : rankedCocktails;
-
     if (!normalized) {
-      return modeFilteredCocktails;
+      return rankedCocktails;
     }
 
-    return modeFilteredCocktails.filter((cocktail) =>
+    return rankedCocktails.filter((cocktail) =>
       getSearchText(cocktail, ingredientById).includes(normalized),
     );
-  }, [activeRecipeMode, ingredientById, rankedCocktails, searchQuery]);
+  }, [ingredientById, rankedCocktails, searchQuery]);
 
   return (
     <>
@@ -156,7 +144,7 @@ export function RecipesTab({
             accessibilityLabel="Поиск коктейля по названию, базе или ингредиентам"
             value={searchQuery}
             onChangeText={setSearchQuery}
-            onSubmitEditing={() => setSearchQuery((value) => value.trim())}
+            onSubmitEditing={() => setSearchQuery(searchQuery.trim())}
             placeholder="Найти по названию, базе или ингредиенту"
             placeholderTextColor={colors.textDim}
             returnKeyType="search"

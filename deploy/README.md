@@ -140,7 +140,7 @@ Disk: 10 GB total, 5.8 GB free on / after cleanup
 Current web stack from that audit:
 
 ```text
-nginx listens on 80/443
+nginx listens on 80 and 127.0.0.1:9443 (TLS with PROXY protocol behind the public 443 listener). CI refuses to replace a different live virtual host.
 inmybar.app and www.inmybar.app point to 212.227.28.224
 Let's Encrypt certificate for inmybar.app and www.inmybar.app was valid until 2026-07-17 at the audit time
 ```
