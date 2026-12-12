@@ -38,6 +38,9 @@ jobs:
       - name: Type-check
         run: npx tsc --noEmit
 
+      - name: Install Chromium for React lifecycle tests
+        run: npx --no-install playwright install --with-deps chromium
+
       - name: Unit tests
         run: npm test
 
@@ -51,6 +54,13 @@ jobs:
           printf "%s\n" "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+      - name: Refuse to overwrite a changed production virtual host
+        run: |
+          set -euo pipefail
+          expected=$(sha256sum deploy/nginx-home-bar.conf | cut -d' ' -f1)
+          live=$(ssh "$VPS_USER@$VPS_HOST" 'sha256sum /etc/nginx/conf.d/home-bar.conf' | cut -d' ' -f1)
+          test "$live" = "$expected" || { echo "Nginx config drift; reconcile before deployment"; exit 1; }
 
       - name: Upload static build
         run: |
