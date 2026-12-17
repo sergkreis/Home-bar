@@ -132,6 +132,10 @@ function getSyncPillLabel({
 
 function AppContent() {
   const {
+    isAuthModalVisible,
+    closeAuthModal,
+    openAuthModal,
+    verifyCode,
     authError,
     authMessage,
     authMode,
@@ -201,7 +205,6 @@ function AppContent() {
   const [activeTaste, setActiveTaste] = useState<TasteTag | null>(null);
   const [activeRecipeMode, setActiveRecipeMode] = useState<RecipeMode>(null);
   const [activeTab, setActiveTab] = useState<AppTab>(() => readCurrentAppRoute().tab);
-  const [isAuthModalVisible, setIsAuthModalVisible] = useState(false);
   const [selectedCocktailId, setSelectedCocktailId] = useState<string | null>(
     () => readCurrentAppRoute().cocktailId,
   );
@@ -211,18 +214,6 @@ function AppContent() {
       markEntered();
     }
   }, [hasLoadedSavedBar, hasLoadedEntered, hasSavedBar, hasEnteredApp, markEntered]);
-
-  useEffect(() => {
-    if (authUser && authMode !== "update-password") {
-      setIsAuthModalVisible(false);
-    }
-  }, [authMode, authUser]);
-
-  useEffect(() => {
-    if (authMode === "update-password") {
-      setIsAuthModalVisible(true);
-    }
-  }, [authMode]);
 
   useEffect(() => {
     if (hasLoadedAdminAccess && !isAdmin && activeTab === "admin") {
@@ -329,11 +320,6 @@ function AppContent() {
     }
   }, [activeTab, hasLoadedCatalog, selectedCocktail, selectedCocktailId]);
 
-  const openAuthModal = () => {
-    setAuthMode("sign-in");
-    setIsAuthModalVisible(true);
-  };
-
   const changeTab = (tab: AppTab, mode: "push" | "replace" = "push") => {
     if (tab !== "recipes") {
       setRecipeSearch("");
@@ -434,11 +420,13 @@ function AppContent() {
 
   const authModal = (
     <AuthModal
+      key={authMode === "update-password" ? `recovery:${authUser?.id}` : "auth"}
       authError={authError}
       authMessage={authMessage}
       authMode={authMode}
       isAuthLoading={isAuthLoading}
-      onClose={() => setIsAuthModalVisible(false)}
+      onClose={closeAuthModal}
+      onVerifyCode={verifyCode}
       onResetPassword={resetPassword}
       onSetAuthMode={setAuthMode}
       onSignIn={signIn}

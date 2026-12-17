@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   signUp: vi.fn(),
   updateUser: vi.fn(),
+  verifyOtp: vi.fn(),
 }));
 
 vi.mock("react-native", () => ({ Platform: { OS: "android" }, Linking: { addEventListener: mocks.addEventListener, getInitialURL: mocks.getInitialURL } }));
@@ -37,6 +38,7 @@ vi.mock("../lib/supabase", () => ({
       signOut: mocks.signOut,
       signUp: mocks.signUp,
       updateUser: mocks.updateUser,
+      verifyOtp: mocks.verifyOtp,
     },
   },
 }));
@@ -44,6 +46,7 @@ vi.mock("../lib/supabase", () => ({
 import {
   deleteCurrentAccount,
   handleNativeAuthUrl,
+  consumeWebAuthUrl,
   subscribeNativeAuthUrls,
   loadInitialAuthSession,
   sendPasswordReset,
@@ -51,6 +54,7 @@ import {
   signOutCurrentUser,
   signUpWithEmail,
   updateAccountPassword,
+  verifyRecoveryCode,
 } from "./authService";
 
 describe("authService", () => {
@@ -121,6 +125,43 @@ describe("authService", () => {
     expect(mocks.signUp.mock.calls[0][0].options.emailRedirectTo).toBe("inmybar://auth/callback");
   });
 
+  it("verifies only numeric recovery codes and preserves leading zeroes", async () => {
+    const email = "test@example.org";
+    mocks.getSession.mockResolvedValue({ data: { session: null } });
+    for (const token of ["12345", "12345678901", "12345X", "12 3456"]) {
+      expect((await verifyRecoveryCode(email, token)).error).toBeTruthy();
+    }
+    expect(mocks.verifyOtp).not.toHaveBeenCalled();
+    mocks.verifyOtp.mockResolvedValue({ data: { session: { user: { id: "u", email } } } });
+    for (const token of ["012345", "0123456789"]) {
+      expect(await verifyRecoveryCode(` ${email} `, token)).toMatchObject({ recoveryUserId: "u" });
+      expect(mocks.verifyOtp).toHaveBeenLastCalledWith({ email, type: "recovery", token });
+    }
+    mocks.verifyOtp.mockRejectedValueOnce(new Error("PRIVATE"));
+    expect((await verifyRecoveryCode(email, "123456")).error).toMatch(/код/i);
+  });
+
+  it("discards only the exact stale OTP session, never a later sign-in", async () => {
+    const email = "test@example.org";
+    const session = { access_token: "fixture", user: { id: "one", email } };
+    mocks.verifyOtp.mockResolvedValue({ data: { session } });
+    mocks.signOut.mockResolvedValue({ error: null });
+    for (const active of [session, { ...session, access_token: "new" }]) {
+      mocks.getSession.mockResolvedValueOnce({ data: { session: null } })
+        .mockResolvedValueOnce({ data: { session: active } });
+      const valid = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+      expect((await verifyRecoveryCode(email, "123456", valid)).recoveryUserId).toBeUndefined();
+    }
+    expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+  });
+
+  it("does not switch accounts or change another session's password", async () => {
+    expect((await verifyRecoveryCode("other@example.org", "123456")).error).toBeTruthy();
+    expect(mocks.verifyOtp).not.toHaveBeenCalled();
+    expect((await updateAccountPassword("new-secret", "other")).error).toBeTruthy();
+    expect(mocks.updateUser).not.toHaveBeenCalled();
+  });
+
   it("returns confirmation messages for password operations", async () => {
     mocks.resetPasswordForEmail.mockResolvedValue({ error: null });
     mocks.updateUser.mockResolvedValue({ error: null });
@@ -129,7 +170,7 @@ describe("authService", () => {
       message: "Отправили письмо для восстановления пароля.",
     });
     expect(mocks.resetPasswordForEmail.mock.calls[0][1].redirectTo).toBe("inmybar://auth/callback");
-    await expect(updateAccountPassword("new-secret")).resolves.toEqual({
+    await expect(updateAccountPassword("new-secret", "user-1")).resolves.toEqual({
       message: "Пароль обновлен.",
     });
   });
@@ -193,12 +234,47 @@ describe("authService", () => {
     expect(mocks.clearAccountCaches).toHaveBeenCalledWith("user-1");
   });
 
+  it("only consumes root web callbacks, cleans the address and surfaces a missing PKCE verifier", async () => {
+    const replaceState = vi.fn();
+    const location = new URL("https://example.test/other?code=private");
+    const previous = Platform.OS;
+    Object.assign(Platform, { OS: "web" });
+    vi.stubGlobal("window", { location, history: { replaceState } });
+    try {
+      expect(consumeWebAuthUrl()).toBeNull();
+      expect(replaceState).not.toHaveBeenCalled();
+      location.pathname = "/";
+      mocks.exchangeCodeForSession.mockRejectedValueOnce(new Error("PRIVATE"));
+      const callback = consumeWebAuthUrl()!;
+      expect(replaceState).toHaveBeenCalledWith(undefined, "", "/");
+      const result = await callback();
+      expect(result.error).toMatch(/новое письмо/);
+      expect(result.error).not.toContain("PRIVATE");
+      location.href = "https://example.test/#error=PRIVATE";
+      expect((await consumeWebAuthUrl()!()).error).toMatch(/новое письмо/);
+      expect(mocks.exchangeCodeForSession).toHaveBeenCalledExactlyOnceWith("private");
+    } finally {
+      vi.unstubAllGlobals();
+      Object.assign(Platform, { OS: previous });
+    }
+  });
+
+  it("surfaces fragment errors without reflecting input or exchanging mixed credentials", async () => {
+    for (const suffix of ["#error_description=PRIVATE", "?code=x#error=PRIVATE", "#access_token=PRIVATE", "?code=a&code=b"]) {
+      const result = await handleNativeAuthUrl(`inmybar://auth/callback${suffix}`);
+      expect(result.error).toMatch(/новое письмо/);
+      expect(result.error).not.toContain("PRIVATE");
+    }
+    await expect(handleNativeAuthUrl("inmybar://auth/callback/extra?code=x")).resolves.toEqual({});
+    expect(mocks.exchangeCodeForSession).not.toHaveBeenCalled();
+  });
+
   it("exchanges only the matching native PKCE callback", async () => {
     mocks.exchangeCodeForSession.mockResolvedValue({ error: null });
     await expect(handleNativeAuthUrl("https://other.test/?code=bad")).resolves.toEqual({});
     await expect(handleNativeAuthUrl("inmybar://auth/callback?code=once")).resolves.toEqual({});
     expect(mocks.exchangeCodeForSession).toHaveBeenCalledExactlyOnceWith("once");
-    await expect(handleNativeAuthUrl("inmybar://auth/callback?error_code=access_denied")).resolves.toEqual({ error: "Ссылка недействительна: access_denied" });
+    await expect(handleNativeAuthUrl("inmybar://auth/callback?error_code=access_denied")).resolves.toEqual({ error: expect.stringMatching(/новое письмо/) });
   });
 });
 
@@ -229,9 +305,7 @@ describe("native auth URL subscription", () => {
     const unsubscribe = subscribeNativeAuthUrls(onResult);
     try {
       await vi.waitFor(() => expect(onResult).toHaveBeenCalledWith({
-        error: failure === "rejection"
-          ? "Не удалось обработать ссылку. Запроси новое письмо."
-          : "Не удалось подтвердить ссылку: offline",
+        error: expect.stringMatching(/новое письмо/),
       }));
       emitUrl();
       await vi.waitFor(() => expect(onResult).toHaveBeenLastCalledWith({}));

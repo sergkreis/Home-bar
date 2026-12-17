@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;background:#f5f3ed;color:#173c31;font:16px/1.5 Arial,sans-serif">
+<div style="max-width:480px;margin:auto;padding:24px 18px">
+  <div style="font: bold 22px Georgia,serif">Домашний бар · In My Bar</div>
+  <h1 style="font-size:22px;margin-top:28px">Восстановление пароля</h1>
+  <p>Если в разделе «Сброс» есть поле для кода, введи в него этот одноразовый код:</p>
+  <div dir="ltr" style="background:white;border-radius:12px;padding:14px 0;font:bold 24px monospace;text-align:center;letter-spacing:2px">{{ .Token }}</div>
+  <p>Нет поля для кода? Открой ссылку на том же устройстве, где запросил письмо. Если начал на сайте, используй тот же браузер.</p>
+  <a href="{{ .ConfirmationURL }}" style="display:inline-block;background:#123d32;color:white;padding:13px 18px;border-radius:10px;text-decoration:none">Задать новый пароль</a>
+  <p>Используй только один способ и самое новое письмо. Никому не сообщай код и не пересылай ссылку.</p>
+  <p style="color:#506059;font-size:14px">Не запрашивал сброс? Просто проигнорируй это письмо. Пароль не изменится.</p>
+</div></body></html>
