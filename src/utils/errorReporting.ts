@@ -1,36 +1,22 @@
-type ErrorInfo = {
-  componentStack?: string | null;
-};
+// Process memory only. Do not retain thrown objects, messages, stacks or identifiers.
+const counts = { RENDER_TYPE: 0, RENDER_RANGE: 0, RENDER: 0 };
+export type RenderCode = keyof typeof counts;
 
-function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function getErrorStack(error: unknown) {
-  return error instanceof Error ? error.stack : undefined;
-}
-
-export function reportAppError(error: unknown, errorInfo?: ErrorInfo) {
-  console.error("Unhandled app error.", error, errorInfo);
-
-  const endpoint = process.env.EXPO_PUBLIC_ERROR_REPORT_ENDPOINT;
-
-  if (!endpoint || typeof fetch !== "function") {
-    return;
+export function renderCode(error: unknown): RenderCode {
+  try {
+    if (error instanceof TypeError) return "RENDER_TYPE";
+    if (error instanceof RangeError) return "RENDER_RANGE";
+  } catch {
+    // Even inspecting a thrown proxy can fail.
   }
+  return "RENDER";
+}
 
-  fetch(endpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      componentStack: errorInfo?.componentStack,
-      message: getErrorMessage(error),
-      stack: getErrorStack(error),
-      timestamp: new Date().toISOString(),
-    }),
-  }).catch((reportError) => {
-    console.warn("Failed to report app error.", reportError);
-  });
+export function reportAppError(error: unknown) {
+  const code = renderCode(error);
+  counts[code] = Math.min(99, counts[code] + 1);
+}
+
+export function sessionReport() {
+  return { ...counts };
 }

@@ -103,6 +103,37 @@ describe.each(["favorites", "bar"])("%s sync", (kind) => {
     });
   }
 
+  it("hydrates a second installation and returns its changes to the first", async () => {
+    let cloud = row(["a"]);
+    remote.load.mockImplementation(async () => cloud);
+    remote.save.mockImplementation(async (_, values, version) => {
+      if (version !== cloud.updatedAt) throw new Error("stale version");
+      cloud = row([...values], version === "v1" ? "v2" : "v3");
+      return saved(cloud.ingredientIds, cloud.updatedAt);
+    });
+    const first = mount();
+    await first.settle();
+    first.result.edit("b");
+    await first.tick(1000);
+    expect(first.result.status).toBe("remote");
+    first.unmount();
+    const firstCache = new Map(cache);
+    cache.clear();
+    const second = mount();
+    await second.settle();
+    expect(second.result.values).toEqual(["a", "b"]);
+    second.result.edit("a");
+    await second.tick(1000);
+    expect(second.result.status).toBe("remote");
+    second.unmount();
+    cache.clear();
+    firstCache.forEach((value, k) => cache.set(k, value));
+    const reopened = mount();
+    await reopened.settle();
+    expect(reopened.result.values).toEqual(["b"]);
+    expect(remote.save).toHaveBeenCalledTimes(2);
+  });
+
   it("replays additions and removals over a late cloud snapshot", async () => {
     const read = accountIsolationDeferred<ReturnType<typeof row>>();
     remote.load.mockReturnValue(read.promise);
