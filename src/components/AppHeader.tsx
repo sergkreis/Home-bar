@@ -78,7 +78,7 @@ export function AppHeader({
         {rightPill && onPressRightPill ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={rightPill === "Войти" ? "Открыть вход в аккаунт" : "Открыть настройки аккаунта"}
+            accessibilityLabel="Открыть настройки аккаунта"
             onPress={onPressRightPill}
             style={({ pressed: isPressed }) => [
               styles.savedPill,
