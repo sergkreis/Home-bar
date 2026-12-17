@@ -1,12 +1,12 @@
 import { Component, PropsWithChildren, ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import RefreshCcw from "lucide-react-native/dist/cjs/icons/refresh-ccw";
-
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { renderCode, reportAppError, type RenderCode } from "../utils/errorReporting";
+import { FeedbackLink } from "./FeedbackLink";
 import { colors, fonts, pressed, radii, spacing } from "../theme";
-import { reportAppError } from "../utils/errorReporting";
 
 type AppErrorBoundaryState = {
   hasError: boolean;
+  code?: RenderCode;
 };
 
 export class AppErrorBoundary extends Component<PropsWithChildren, AppErrorBoundaryState> {
@@ -14,16 +14,20 @@ export class AppErrorBoundary extends Component<PropsWithChildren, AppErrorBound
     hasError: false,
   };
 
-  static getDerivedStateFromError(): AppErrorBoundaryState {
-    return { hasError: true };
+  static getDerivedStateFromError(error: unknown): AppErrorBoundaryState {
+    // Never retain an exception, stack, component name or user-supplied message.
+    return {
+      hasError: true,
+      code: renderCode(error),
+    };
   }
 
-  componentDidCatch(error: unknown, errorInfo: { componentStack?: string | null }) {
-    reportAppError(error, errorInfo);
+  componentDidCatch(error: unknown) {
+    reportAppError(error);
   }
 
   private reload = () => {
-    if (typeof window !== "undefined" && window.location) {
+    if (typeof window !== "undefined" && typeof window.location?.reload === "function") {
       window.location.reload();
       return;
     }
@@ -37,12 +41,12 @@ export class AppErrorBoundary extends Component<PropsWithChildren, AppErrorBound
     }
 
     return (
-      <View style={styles.screen}>
+      <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={styles.screen}>
         <View style={styles.panel}>
           <Text style={styles.eyebrow}>Домашний бар</Text>
           <Text accessibilityRole="header" style={styles.title}>Что-то пошло не так</Text>
           <Text style={styles.text}>
-            Приложение поймало ошибку и не потеряло управление. Перезагрузи экран, чтобы продолжить.
+            Не удалось показать экран. Попробуй ещё раз или сообщи об ошибке.
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -52,18 +56,18 @@ export class AppErrorBoundary extends Component<PropsWithChildren, AppErrorBound
               isPressed && { opacity: pressed.opacity },
             ]}
           >
-            <RefreshCcw color={colors.textOnAccent} size={18} strokeWidth={2.2} />
             <Text style={styles.buttonText}>Перезагрузить приложение</Text>
           </Pressable>
+          <FeedbackLink code={this.state.code} />
         </View>
-      </View>
+      </ScrollView>
     );
   }
 }
 
 const styles = StyleSheet.create({
   screen: {
-    flex: 1,
+    flexGrow: 1,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.background,

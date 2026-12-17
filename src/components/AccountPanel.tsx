@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { SaveUserProfileInput, UserProfile } from "../services/userProfileService";
 import { colors, pressed, radii, spacing } from "../theme";
 import { signOutDecision } from "../utils/signOutGuard";
+import { FeedbackLink } from "./FeedbackLink";
 import { PrivacyLink } from "./PrivacyLink";
 
 type SyncStatus = "local" | "remote" | "syncing" | "error";
@@ -187,6 +188,7 @@ export function AccountPanel({
           </View>
           <Text style={styles.localBadge}>Локально</Text>
         </View>
+        <FeedbackLink />
         <PrivacyLink />
       </View>
     );
@@ -215,6 +217,7 @@ export function AccountPanel({
         >
           <Text style={styles.primaryButtonText}>Войти или создать аккаунт</Text>
         </Pressable>
+        <FeedbackLink />
         <PrivacyLink />
       </View>
     );
@@ -388,6 +391,7 @@ export function AccountPanel({
           </Pressable>
         )}
       </View>
+      <FeedbackLink />
       <PrivacyLink />
     </View>
   );

@@ -4,7 +4,7 @@ import { colors, pressed } from "../theme";
 
 export const PRIVACY_URL = "https://inmybar.app/privacy.html";
 
-export async function openPrivacyPolicy(open = Linking.openURL): Promise<boolean> {
+export async function openPrivacyPolicy(open = (url: string) => Linking.openURL(url)): Promise<boolean> {
   try {
     await open(PRIVACY_URL);
     return true;
