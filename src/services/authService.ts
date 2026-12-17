@@ -13,6 +13,7 @@ import {
 export type AuthCommandResult = {
   error?: string;
   message?: string;
+  recoveryUserId?: string;
 };
 
 const AUTH_REQUEST_TIMEOUT_MS = 15000;
@@ -166,31 +167,72 @@ export async function sendPasswordReset(
     return {};
   }
 
-  const { error } = await withAuthTimeout(
-    supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: getAuthRedirectUrl(),
-    }),
-  );
+  const failure = { error: "Не удалось отправить письмо. Проверь адрес и попробуй позже." };
+  try {
+    const { error } = await withAuthTimeout(
+      supabase.auth.resetPasswordForEmail(email, { redirectTo: getAuthRedirectUrl() }),
+    );
+    return error ? failure : { message: "Отправили письмо для восстановления пароля." };
+  } catch {
+    return failure;
+  }
+}
 
-  return error
-    ? { error: getAuthErrorMessage(error) }
-    : { message: "Отправили письмо для восстановления пароля." };
+export async function verifyRecoveryCode(
+  address: string,
+  token: string,
+  isCurrent: () => boolean = () => true,
+): Promise<AuthCommandResult & { verifiedUser?: User }> {
+  const email = address.trim();
+  if (!email || !/^\d{6,10}$/.test(token)) {
+    return { error: "Укажи почту и код из письма (6–10 цифр)." };
+  }
+  const failure = { error: "Не удалось проверить код. Проверь почту и код или запроси новое письмо." };
+  if (!supabase) return failure;
+  try {
+    const { data: { session }, error } = await supabase.auth.getSession();
+    if (error || !isCurrent()) return failure;
+    if (session && session.user.email?.toLowerCase() !== email.toLowerCase()) {
+      return { error: "Сначала выйди из другого аккаунта." };
+    }
+    // Do not race a timer: verifyOtp itself commits a session and emits an auth event.
+    const result = await supabase.auth.verifyOtp({ type: "recovery", email, token });
+    const verified = result.data?.session;
+    const user = verified?.user;
+    if (result.error || !user?.id || user.email?.toLowerCase() !== email.toLowerCase() ||
+        (session && session.user.id !== user.id) || !isCurrent()) {
+      // verifyOtp persists before returning. Don't remove a newer or pre-existing login.
+      if (verified?.access_token && verified.user.id !== session?.user.id) {
+        const active = await supabase.auth.getSession();
+        if (active.data.session?.access_token === verified.access_token) {
+          await supabase.auth.signOut({ scope: "local" });
+        }
+      }
+      return failure;
+    }
+    return { verifiedUser: user, recoveryUserId: user.id };
+  } catch {
+    return failure;
+  }
 }
 
 export async function updateAccountPassword(
   password: string,
+  recoveryUserId: string,
 ): Promise<AuthCommandResult> {
-  if (!supabase) {
-    return {};
+  const failure = { error: "Не удалось изменить пароль. Проверь соединение и попробуй ещё раз." };
+  if (!supabase) return failure;
+  try {
+    const current = await supabase.auth.getSession();
+    if (current.error || !recoveryUserId || current.data.session?.user.id !== recoveryUserId) {
+      return { error: "Сессия восстановления закончилась. Запроси новое письмо." };
+    }
+    const { error } = await withAuthTimeout(supabase.auth.updateUser({ password }));
+    if (error?.code === "same_password") return { error: "Выбери пароль, отличный от прежнего." };
+    return error ? failure : { message: "Пароль обновлен." };
+  } catch {
+    return failure;
   }
-
-  const { error } = await withAuthTimeout(
-    supabase.auth.updateUser({ password }),
-  );
-
-  return error
-    ? { error: getAuthErrorMessage(error) }
-    : { message: "Пароль обновлен." };
 }
 
 export async function deleteCurrentAccount(): Promise<AuthCommandResult> {
@@ -250,20 +292,52 @@ export async function signOutCurrentUser(): Promise<AuthCommandResult> {
   return {};
 }
 
-export async function handleNativeAuthUrl(url: string): Promise<AuthCommandResult> {
-  if (Platform.OS === "web" || !supabase) return {};
-  // Reject unrelated links before inspecting credentials or touching the current session.
-  if (!url.startsWith("inmybar://auth/callback?")) return {};
-  const params = new URL(url).searchParams;
-  const error = params.get("error_description") || params.get("error_code");
-  if (error) return { error: `Ссылка недействительна: ${error}` };
-  const code = params.get("code");
-  if (!code) return { error: "В ссылке нет кода подтверждения. Запроси новое письмо." };
-  const result = await supabase.auth.exchangeCodeForSession(code);
-  return result.error ? { error: `Не удалось подтвердить ссылку: ${result.error.message}` } : {};
+const linkError = "Ссылка недействительна или устарела. Запроси новое письмо и открой его там же, где запросил сброс.";
+
+async function exchangeCallback(url: URL): Promise<AuthCommandResult> {
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  const invalid = [url.searchParams, fragment].some((params) =>
+    ["error", "error_code", "error_description", "access_token", "refresh_token", "token_hash"]
+      .some((key) => params.has(key)),
+  );
+  const codes = url.searchParams.getAll("code");
+  if (!supabase || invalid || fragment.has("code") || codes.length !== 1 || !codes[0].trim()) {
+    return { error: linkError };
+  }
+  try {
+    const { data, error } = await supabase.auth.exchangeCodeForSession(codes[0]);
+    if (error) return { error: linkError };
+    // Trust the SDK's locally stored verifier type, never a URL type parameter.
+    if (data && "redirectType" in data && data.redirectType === "recovery" && data.session?.user.id) {
+      return { recoveryUserId: data.session.user.id };
+    }
+    return {};
+  } catch {
+    return { error: linkError };
+  }
 }
 
-export function subscribeNativeAuthUrls(onResult: (result: AuthCommandResult) => void) {
+// Read before routing rewrites history; exchange only after session cleanup.
+export function consumeWebAuthUrl() {
+  if (Platform.OS !== "web" || !supabase || typeof window === "undefined") return null;
+  const url = new URL(window.location.href);
+  if (url.pathname !== "/" || url.origin !== window.location.origin || url.username || url.password) return null;
+  const fragment = new URLSearchParams(url.hash.slice(1));
+  if (!["code", "error", "error_description", "error_code", "access_token", "refresh_token", "token_hash"]
+    .some((key) => url.searchParams.has(key) || fragment.has(key))) return null;
+  window.history.replaceState(window.history.state, "", "/");
+  return () => exchangeCallback(url);
+}
+
+export async function handleNativeAuthUrl(url: string): Promise<AuthCommandResult> {
+  if (Platform.OS === "web" || !supabase || !/^inmybar:\/\/auth\/callback(?:[?#]|$)/.test(url)) return {};
+  return exchangeCallback(new URL(url));
+}
+
+export function subscribeNativeAuthUrls(
+  onResult: (result: AuthCommandResult) => void,
+  ready?: Promise<void>,
+) {
   if (Platform.OS === "web" || !supabase) return () => undefined;
   let active = true;
   // Retain pending and successful URLs; failed attempts may be retried.
@@ -271,7 +345,11 @@ export function subscribeNativeAuthUrls(onResult: (result: AuthCommandResult) =>
   const processUrl = (url: string) => {
     if (!active || handledUrls.has(url)) return;
     handledUrls.add(url);
-    handleNativeAuthUrl(url).then((result) => {
+    const exchange = ready
+      ? ready.then(() => active ? handleNativeAuthUrl(url) : undefined)
+      : handleNativeAuthUrl(url);
+    exchange.then((result) => {
+      if (!result) return;
       if (result.error) handledUrls.delete(url);
       if (active) onResult(result);
     }).catch(() => {

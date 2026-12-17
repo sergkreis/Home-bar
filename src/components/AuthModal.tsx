@@ -23,6 +23,7 @@ type AuthModalProps = {
   authMode: AuthMode;
   isAuthLoading: boolean;
   onClose: () => void;
+  onVerifyCode: (email: string, token: string) => Promise<void>;
   onResetPassword: (email: string) => Promise<void>;
   onSetAuthMode: (mode: AuthMode) => void;
   onSignIn: (
@@ -53,11 +54,11 @@ function getModeTitle(authMode: AuthMode) {
 
 function getModeText(authMode: AuthMode) {
   if (authMode === "reset-password") {
-    return "Пришлем ссылку для восстановления на почту.";
+    return "Запроси письмо и открой ссылку в этом приложении или браузере. Если в письме есть код, его можно ввести здесь вместо перехода по ссылке.";
   }
 
   if (authMode === "update-password") {
-    return "После перехода из письма задай новый пароль.";
+    return "Используй не менее 6 символов.";
   }
 
   return "Вход откроет бар и избранное именно из аккаунта. Локальные гостевые напитки не переносятся автоматически.";
@@ -69,6 +70,7 @@ export function AuthModal({
   authMode,
   isAuthLoading,
   onClose,
+  onVerifyCode,
   onResetPassword,
   onSetAuthMode,
   onSignIn,
@@ -76,6 +78,7 @@ export function AuthModal({
   onUpdatePassword,
   visible,
 }: AuthModalProps) {
+  const [code, setCode] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [passwordRepeat, setPasswordRepeat] = useState("");
@@ -91,18 +94,17 @@ export function AuthModal({
   const canSubmit =
     !isAuthLoading &&
     (isReset
-      ? email.trim().length > 0
+      ? email.trim().length > 0 && (!code || /^\d{6,10}$/.test(code))
       : isUpdatePassword
         ? password.length >= 6
         : email.trim().length > 0 && passwordsMatch);
 
   useEffect(() => {
-    if (!visible) {
-      setPassword("");
-      setPasswordRepeat("");
-      setIsPasswordVisible(false);
-    }
-  }, [visible]);
+    setPassword("");
+    setPasswordRepeat("");
+    setIsPasswordVisible(false);
+    setCode("");
+  }, [visible, authMode]);
 
   const submit = () => {
     if (!canSubmit) {
@@ -110,7 +112,12 @@ export function AuthModal({
     }
 
     if (isReset) {
-      onResetPassword(email.trim());
+      if (code) {
+        setCode("");
+        void onVerifyCode(email.trim(), code);
+      } else {
+        void onResetPassword(email.trim());
+      }
       return;
     }
 
@@ -234,7 +241,11 @@ export function AuthModal({
                   autoCapitalize="none"
                   autoComplete="email"
                   inputMode="email"
-                  onChangeText={setEmail}
+                  editable={!isAuthLoading}
+                  onChangeText={(value) => {
+                    setEmail(value);
+                    setCode("");
+                  }}
                   onSubmitEditing={() => {
                     if (isReset) {
                       submit();
@@ -249,6 +260,26 @@ export function AuthModal({
                   style={styles.input}
                   textContentType="emailAddress"
                   value={email}
+                />
+              </View>
+            ) : null}
+
+            {isReset ? (
+              <View style={styles.field}>
+                <Text style={styles.label}>Код из письма (если есть)</Text>
+                <TextInput
+                  accessibilityLabel="Код из письма"
+                  autoComplete="one-time-code"
+                  editable={!isAuthLoading}
+                  inputMode="numeric"
+                  onChangeText={setCode}
+                  onSubmitEditing={submit}
+                  placeholder="6–10 цифр"
+                  placeholderTextColor={colors.textDim}
+                  returnKeyType="go"
+                  style={styles.input}
+                  textContentType="oneTimeCode"
+                  value={code}
                 />
               </View>
             ) : null}
@@ -375,7 +406,7 @@ export function AuthModal({
                 {isAuthLoading
                   ? "Проверяем"
                   : isReset
-                    ? "Отправить письмо"
+                    ? code ? "Проверить код" : "Отправить письмо"
                     : isUpdatePassword
                       ? "Сохранить пароль"
                       : isSignUp
