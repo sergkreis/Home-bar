@@ -127,7 +127,7 @@ function getSyncPillLabel({
     return "Локально";
   }
 
-  return "Войти";
+  return "Аккаунт";
 }
 
 function AppContent() {
@@ -529,13 +529,7 @@ function AppContent() {
           <AppHeader
             title={tabLabels[activeTab]}
             subtitle={tabSubtitles[activeTab]}
-            onPressRightPill={
-              authUser
-                ? openAccountPanel
-                : isSupabaseConfigured
-                  ? openAuthModal
-                  : openAccountPanel
-            }
+            onPressRightPill={openAccountPanel}
             rightPill={getSyncPillLabel({
               authUserEmail: authUser?.email,
               profileDisplayName: profile.displayName,
